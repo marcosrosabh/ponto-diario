@@ -1,0 +1,20 @@
+version: '3.8'
+
+services:
+  app:
+    build: .
+    container_name: ponto-diario-app
+    restart: always
+    networks:
+      - proxy-public
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy-public"
+      - "traefik.http.routers.ponto.rule=Host(`ponto.marcosrosa.com`)"
+      - "traefik.http.routers.ponto.entrypoints=websecure"
+      - "traefik.http.routers.ponto.tls.certresolver=myresolver"
+      - "traefik.http.services.ponto.loadbalancer.server.port=3000"
+
+networks:
+  proxy-public:
+    external: true
