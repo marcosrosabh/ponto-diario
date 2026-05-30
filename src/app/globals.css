@@ -3,25 +3,89 @@
 @tailwind utilities;
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f8f9fb;
+  --foreground: #191c1e;
+  
+  /* Primary - Trustworthy Blue */
+  --primary: #003d9b;
+  --on-primary: #ffffff;
+  --primary-container: #0052cc;
+  --on-primary-container: #c4d2ff;
+  
+  /* Secondary - Success Green */
+  --secondary: #006c47;
+  --on-secondary: #ffffff;
+  --secondary-container: #82f9be;
+  --on-secondary-container: #00734c;
+  
+  /* Tertiary - Professional Cyan */
+  --tertiary: #004b59;
+  --on-tertiary: #ffffff;
+  --tertiary-container: #006477;
+  --on-tertiary-container: #76e2ff;
+  
+  /* Neutral Surfaces */
+  --surface: #f8f9fb;
+  --on-surface: #191c1e;
+  --surface-variant: #e1e2e4;
+  --on-surface-variant: #434654;
+  --outline: #737685;
+  --outline-variant: #c3c6d6;
+  
+  /* Status */
+  --error: #ba1a1a;
+  --on-error: #ffffff;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --background: #191c1e;
+    --foreground: #f8f9fb;
   }
 }
 
 body {
   color: var(--foreground);
   background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: 'Inter', sans-serif;
+  -webkit-tap-highlight-color: transparent;
 }
 
-@layer utilities {
-  .text-balance {
-    text-wrap: balance;
+/* Tabular figures for numbers as per DESIGN.md */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Glassmorphism utility */
+.glass-card {
+  background: rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--outline-variant);
+}
+
+@layer components {
+  .btn-primary {
+    @apply bg-[var(--primary)] text-[var(--on-primary)] px-6 py-3 rounded-lg font-semibold active:scale-95 transition-all shadow-md;
+  }
+  
+  .card {
+    @apply bg-white rounded-xl p-4 shadow-sm border border-[var(--outline-variant)] border-opacity-30;
   }
 }
+
+@media print {
+  body {
+    background: white !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .print\\:hidden, nav, header {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+}
+

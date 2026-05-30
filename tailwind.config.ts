@@ -9,9 +9,33 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        background: "var(--background)",
-        foreground: "var(--foreground)",
+        primary: {
+          DEFAULT: "var(--primary)",
+          container: "var(--primary-container)",
+        },
+        secondary: {
+          DEFAULT: "var(--secondary)",
+          container: "var(--secondary-container)",
+        },
+        tertiary: {
+          DEFAULT: "var(--tertiary)",
+          container: "var(--tertiary-container)",
+        },
+        surface: {
+          DEFAULT: "var(--surface)",
+          variant: "var(--surface-variant)",
+        },
       },
+      borderRadius: {
+        'xl': '1rem',
+        '2xl': '1.5rem',
+      },
+      spacing: {
+        'base': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+      }
     },
   },
   plugins: [],
