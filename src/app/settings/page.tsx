@@ -227,7 +227,7 @@ export default function Settings() {
         </section>
 
         <p className="text-center text-[10px] font-bold text-on-surface-variant opacity-30 pb-8 uppercase tracking-widest">
-          Chronos Financial v1.2.0
+          Chronos Financial v1.3.0
         </p>
         
       </div>

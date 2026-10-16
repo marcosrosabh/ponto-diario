@@ -5,14 +5,14 @@ import React, { useState } from "react";
 import { TimerCard } from "@/components/TimerCard";
 import { usePonto } from "@/context/PontoContext";
 
-import { formatHoursToHHmm } from "@/lib/utils";
+import { formatHoursToHHmm, toLocalDateString, parseLocalDate, calculateLogsHours } from "@/lib/utils";
 
 export default function Dashboard() {
 
   const { logs, settings, setDayType, setDayRange, notifiedToday, dayNotes } = usePonto();
   const [selectedDayType, setSelectedDayType] = useState<{id: string, label: string} | null>(null);
-  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
-  const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
+  const [startDate, setStartDate] = useState(toLocalDateString(new Date()));
+  const [endDate, setEndDate] = useState(toLocalDateString(new Date()));
 
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -22,73 +22,66 @@ export default function Dashboard() {
   };
 
   // Calculations
-  const today = new Date().toISOString().split('T')[0];
-  const todayLogs = logs.filter(log => new Date(log.timestamp).toISOString().split('T')[0] === today);
+  const today = toLocalDateString(new Date());
+  const todayLogs = logs.filter(log => toLocalDateString(log.timestamp) === today);
   
   // Cálculo real de ganhos da semana (segunda a domingo)
   const getWeeklyEarnings = () => {
     const now = new Date();
-    const startOfWeek = new Date(now);
     const day = now.getDay();
     const diff = now.getDate() - day + (day === 0 ? -6 : 1); // Ajusta para segunda-feira
+    const startOfWeek = new Date(now);
     startOfWeek.setDate(diff);
     startOfWeek.setHours(0, 0, 0, 0);
 
-    const weeklyLogs = logs.filter(log => log.timestamp >= startOfWeek.getTime());
-    const weeklyNotes = dayNotes.filter(note => new Date(note.date + 'T00:00:00').getTime() >= startOfWeek.getTime());
+    const endOfWeek = new Date(startOfWeek);
+    endOfWeek.setDate(startOfWeek.getDate() + 6);
+    endOfWeek.setHours(23, 59, 59, 999);
+
+    const weeklyLogs = logs.filter(log => log.timestamp >= startOfWeek.getTime() && log.timestamp <= endOfWeek.getTime());
     
-    // Simplificado para o Dashboard: Horas x Taxa
-    let totalMins = 0;
-    const logsByDay = weeklyLogs.reduce((acc, log) => {
-      const d = new Date(log.timestamp).toDateString();
-      if (!acc[d]) acc[d] = [];
-      acc[d].push(log);
-      return acc;
-    }, {} as Record<string, typeof logs>);
-
-    Object.values(logsByDay).forEach(dayLogs => {
-      const sorted = [...dayLogs].sort((a, b) => a.timestamp - b.timestamp);
-      let dayMins = 0;
-      let lastIn = 0;
-      let pauseMins = 0;
-      let inPause = false;
-      let pauseStart = 0;
-
-      sorted.forEach(l => {
-        if (l.type === 'in') lastIn = l.timestamp;
-        if (l.type === 'out' && lastIn) {
-          dayMins += (l.timestamp - lastIn) / 60000;
-          lastIn = 0;
-        }
-        if (l.type === 'pause_start') {
-          pauseStart = l.timestamp;
-          inPause = true;
-        }
-        if (l.type === 'pause_end' && inPause) {
-          pauseMins += (l.timestamp - pauseStart) / 60000;
-          inPause = false;
-        }
-      });
-      totalMins += (dayMins - pauseMins);
+    const logsMap: Record<string, typeof logs> = {};
+    weeklyLogs.forEach(l => {
+      const dStr = toLocalDateString(l.timestamp);
+      if (!logsMap[dStr]) logsMap[dStr] = [];
+      logsMap[dStr].push(l);
     });
 
-    // Soma horas de dias remunerados (Feriado, Férias, Folga Remunerada)
-    weeklyNotes.forEach(note => {
-      if (note.type === 'holiday' || note.type === 'vacation' || note.type === 'paid_off') {
-        // Se não houve batida de ponto nesse dia (para não duplicar)
-        const hasLogs = weeklyLogs.some(l => new Date(l.timestamp).toISOString().split('T')[0] === note.date);
-        if (!hasLogs) {
-          totalMins += settings.dailyWorkload * 60;
+    const notesMap: Record<string, string> = {};
+    dayNotes.forEach(n => {
+      const nDate = parseLocalDate(n.date);
+      if (nDate.getTime() >= startOfWeek.getTime() && nDate.getTime() <= endOfWeek.getTime()) {
+        notesMap[n.date] = n.type;
+      }
+    });
+
+    const allDates = Array.from(new Set([...Object.keys(logsMap), ...Object.keys(notesMap)]));
+
+    let totalHours = 0;
+    let transportDays = 0;
+
+    allDates.forEach(dateStr => {
+      const dayLogs = logsMap[dateStr] || [];
+      const noteType = notesMap[dateStr];
+      const workedHours = calculateLogsHours(dayLogs);
+
+      if (noteType === 'holiday') {
+        // Feriado: 4h remuneradas (ou mais se trabalhou), NUNCA cobra transporte
+        totalHours += Math.max(settings.dailyWorkload, workedHours);
+      } else if (noteType === 'vacation' || noteType === 'paid_off') {
+        totalHours += settings.dailyWorkload;
+      } else if (noteType === 'home_office') {
+        totalHours += workedHours;
+      } else if (noteType === 'unpaid_off' || noteType === 'absence') {
+        // Sem horas
+      } else {
+        totalHours += workedHours;
+        if (dayLogs.length > 0) {
+          transportDays += 1;
         }
       }
     });
 
-    const daysWithLogs = Array.from(new Set(weeklyLogs.map(l => new Date(l.timestamp).toISOString().split('T')[0])));
-    const transportDays = daysWithLogs.filter(date => 
-      !weeklyNotes.some(note => note.date === date && note.type === 'home_office')
-    ).length;
-
-    const totalHours = totalMins / 60;
     return {
       earnings: (totalHours * settings.hourlyRate) + (transportDays * settings.transportRate),
       hours: totalHours

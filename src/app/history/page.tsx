@@ -41,23 +41,37 @@ export default function History() {
 
   const daySummaries = useMemo<DaySummary[]>(() => {
     const grouped: Record<string, PontoLog[]> = {};
+    const allDates = new Set<string>();
+
     logs.forEach(log => {
-      // Usar a data local para agrupar, evitando bugs de fuso horário (UTC vs Local)
       const dateObj = new Date(log.timestamp);
       const d = `${dateObj.getFullYear()}-${(dateObj.getMonth() + 1).toString().padStart(2, '0')}-${dateObj.getDate().toString().padStart(2, '0')}`;
+      allDates.add(d);
       if (!grouped[d]) grouped[d] = [];
       grouped[d].push(log);
     });
 
-    return Object.entries(grouped)
-      .sort(([a], [b]) => b.localeCompare(a))
-      .map(([date, dayLogs]) => {
+    dayNotes.forEach(note => {
+      allDates.add(note.date);
+      if (!grouped[note.date]) grouped[note.date] = [];
+    });
+
+    return Array.from(allDates)
+      .sort((a, b) => b.localeCompare(a))
+      .map(date => {
+        const dayLogs = grouped[date] || [];
         const sorted = [...dayLogs].sort((a, b) => a.timestamp - b.timestamp);
-        const dateObj = new Date(date + 'T12:00:00');
+        const [y, m, d] = date.split('-').map(Number);
+        const dateObj = new Date(y, m - 1, d, 12, 0, 0);
         const firstIn = sorted.find(l => l.type === 'in')?.timestamp ?? null;
         const lastOut = [...sorted].reverse().find(l => l.type === 'out')?.timestamp ?? null;
-        const workedHours = calculateDayHours(dayLogs);
+        const rawWorkedHours = calculateDayHours(dayLogs);
         const note = dayNotes.find(n => n.date === date);
+
+        // Feriado, férias e folga remunerada garantem no mínimo a carga horária diária (4h)
+        const isPaidSpecial = note?.type === 'holiday' || note?.type === 'vacation' || note?.type === 'paid_off';
+        const workedHours = isPaidSpecial ? Math.max(settings.dailyWorkload, rawWorkedHours) : rawWorkedHours;
+        const balanceHours = workedHours - settings.dailyWorkload;
 
         return {
           date,
@@ -65,7 +79,7 @@ export default function History() {
           weekDay: dateObj.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', ''),
           fullDate: dateObj.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }),
           firstIn, lastOut, workedHours,
-          balanceHours: workedHours - settings.dailyWorkload,
+          balanceHours,
           logs: sorted,
           specialType: note?.type ?? null,
         };
@@ -276,32 +290,38 @@ export default function History() {
                       <span className="material-symbols-outlined text-sm text-primary">timeline</span>
                       Registros do dia
                     </p>
-                    {day.logs.map(log => {
-                      const info = getLogInfo(log.type, log.marker);
-                      return (
-                        <div key={log.id} className="flex items-center justify-between bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3">
-                          <div className="flex items-center gap-3">
-                            <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${info.bg} ${info.color}`}>
-                              <span className="material-symbols-outlined text-lg">{info.icon}</span>
+                    {day.logs.length === 0 ? (
+                      <div className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl text-xs font-bold text-on-surface-variant text-center">
+                        {special ? `${special.label} registrado (4h remuneradas).` : 'Nenhum ponto batido neste dia.'}
+                      </div>
+                    ) : (
+                      day.logs.map(log => {
+                        const info = getLogInfo(log.type, log.marker);
+                        return (
+                          <div key={log.id} className="flex items-center justify-between bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3">
+                            <div className="flex items-center gap-3">
+                              <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${info.bg} ${info.color}`}>
+                                <span className="material-symbols-outlined text-lg">{info.icon}</span>
+                              </div>
+                              <div>
+                                <h5 className="font-bold text-xs">{info.label}</h5>
+                                <p className="text-[10px] text-on-surface-variant font-bold tabular-nums">{fmtTime(log.timestamp)}</p>
+                              </div>
                             </div>
-                            <div>
-                              <h5 className="font-bold text-xs">{info.label}</h5>
-                              <p className="text-[10px] text-on-surface-variant font-bold tabular-nums">{fmtTime(log.timestamp)}</p>
+                            <div className="flex items-center gap-1">
+                              <button onClick={(e) => { e.stopPropagation(); startEdit(log); }}
+                                className="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors">
+                                <span className="material-symbols-outlined text-base">edit</span>
+                              </button>
+                              <button onClick={(e) => { e.stopPropagation(); handleDelete(log.id); }}
+                                className="w-8 h-8 rounded-full flex items-center justify-center text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors">
+                                <span className="material-symbols-outlined text-base">delete</span>
+                              </button>
                             </div>
                           </div>
-                          <div className="flex items-center gap-1">
-                            <button onClick={(e) => { e.stopPropagation(); startEdit(log); }}
-                              className="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors">
-                              <span className="material-symbols-outlined text-base">edit</span>
-                            </button>
-                            <button onClick={(e) => { e.stopPropagation(); handleDelete(log.id); }}
-                              className="w-8 h-8 rounded-full flex items-center justify-center text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors">
-                              <span className="material-symbols-outlined text-base">delete</span>
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })
+                    )}
                   </div>
                 )}
               </div>

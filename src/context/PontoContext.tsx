@@ -208,13 +208,19 @@ export function PontoProvider({ children }: { children: React.ReactNode }) {
 
   const setDayRange = (startDate: string, endDate: string, type: DayType) => {
     setDayNotes((prev) => {
-      const start = new Date(startDate);
-      const end = new Date(endDate);
+      const [sYear, sMonth, sDay] = startDate.split('-').map(Number);
+      const [eYear, eMonth, eDay] = endDate.split('-').map(Number);
+      const start = new Date(sYear, sMonth - 1, sDay, 12, 0, 0);
+      const end = new Date(eYear, eMonth - 1, eDay, 12, 0, 0);
       const newNotes = [...prev];
       
-      // Percorre cada dia entre o início e o fim
+      // Percorre cada dia entre o início e o fim usando fuso local
       for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-        const dateStr = d.toISOString().split('T')[0];
+        const year = d.getFullYear();
+        const month = (d.getMonth() + 1).toString().padStart(2, '0');
+        const day = d.getDate().toString().padStart(2, '0');
+        const dateStr = `${year}-${month}-${day}`;
+
         // Remove nota existente para esse dia
         const index = newNotes.findIndex(n => n.date === dateStr);
         if (index > -1) newNotes.splice(index, 1);

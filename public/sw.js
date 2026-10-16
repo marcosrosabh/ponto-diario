@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ponto-diario-v2';
+const CACHE_NAME = 'ponto-diario-v3';
 const ASSETS = [
   '/',
   '/manifest.json',

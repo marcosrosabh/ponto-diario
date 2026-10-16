@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useRef, useState, useMemo } from "react";
 import { TopAppBar } from "@/components/TopAppBar";
 import { usePonto } from "@/context/PontoContext";
-import { formatHoursToHHmm } from "@/lib/utils";
+import { formatHoursToHHmm, toLocalDateString, parseLocalDate, calculateLogsHours } from "@/lib/utils";
 
 export default function Reports() {
   const { logs, settings, dayNotes } = usePonto();
@@ -13,97 +13,115 @@ export default function Reports() {
   const now = new Date();
   
   // Date range calculations
-  const getRange = () => {
+  const { start, end } = useMemo(() => {
     if (reportType === 'week') {
       const d = new Date(now);
       const day = d.getDay();
       const diff = d.getDate() - day + (day === 0 ? -6 : 1); // Monday
-      const start = new Date(d.setDate(diff));
-      start.setHours(0, 0, 0, 0);
+      const s = new Date(d.setDate(diff));
+      s.setHours(0, 0, 0, 0);
       
-      const end = new Date(start);
-      end.setDate(start.getDate() + 5); // Saturday (as per user's "20 a 25" example)
-      end.setHours(23, 59, 59, 999);
+      const e = new Date(s);
+      e.setDate(s.getDate() + 6); // Sunday
+      e.setHours(23, 59, 59, 999);
       
-      return { start, end };
+      return { start: s, end: e };
     } else {
-      const start = new Date(now.getFullYear(), now.getMonth(), 1);
-      const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-      return { start, end };
+      const s = new Date(now.getFullYear(), now.getMonth(), 1);
+      s.setHours(0, 0, 0, 0);
+      const e = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+      return { start: s, end: e };
     }
-  };
-
-  const { start, end } = getRange();
+  }, [reportType]);
 
   const formatDateRange = () => {
-    const startStr = start.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long' });
-    const endStr = end.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long' });
     if (reportType === 'week') {
-      const weekNumber = Math.ceil((start.getDate() + new Date(start.getFullYear(), start.getMonth(), 1).getDay()) / 7);
-      return `Semana: ${start.getDate()} a ${end.getDate()} de ${start.toLocaleDateString('pt-BR', { month: 'long' })}`;
+      return `Semana: ${start.getDate()} a ${end.getDate()} de ${start.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}`;
     }
     return `${start.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}`;
   };
 
-  // Filter logs and notes
-  const filteredLogs = logs.filter(log => log.timestamp >= start.getTime() && log.timestamp <= end.getTime());
-  const filteredNotes = dayNotes.filter(note => {
-    const d = new Date(note.date + 'T00:00:00').getTime();
-    return d >= start.getTime() && d <= end.getTime();
-  });
-
-  const daysWithLogs = Array.from(new Set(filteredLogs.map(log => new Date(log.timestamp).toISOString().split('T')[0]))).sort();
-  
-  const transportDays = daysWithLogs.filter(date => 
-    !filteredNotes.some(note => note.date === date && note.type === 'home_office')
-  ).length;
-
-  const calculateDayHours = (dayLogs: typeof logs) => {
-    const sorted = [...dayLogs].sort((a, b) => a.timestamp - b.timestamp);
-    let dayMins = 0;
-    let lastIn = 0;
-    let pauseMins = 0;
-    let inPause = false;
-    let pauseStart = 0;
-
-    sorted.forEach(l => {
-      if (l.type === 'in') lastIn = l.timestamp;
-      if (l.type === 'out' && lastIn) {
-        dayMins += (l.timestamp - lastIn) / 60000;
-        lastIn = 0;
-      }
-      if (l.type === 'pause_start') {
-        pauseStart = l.timestamp;
-        inPause = true;
-      }
-      if (l.type === 'pause_end' && inPause) {
-        pauseMins += (l.timestamp - pauseStart) / 60000;
-        inPause = false;
+  // Consolidar todos os dias do período (logs e notas especiais unificados)
+  const dayRows = useMemo(() => {
+    const logsMap: Record<string, typeof logs> = {};
+    logs.forEach(log => {
+      const dStr = toLocalDateString(log.timestamp);
+      const logDate = parseLocalDate(dStr);
+      if (logDate.getTime() >= start.getTime() && logDate.getTime() <= end.getTime()) {
+        if (!logsMap[dStr]) logsMap[dStr] = [];
+        logsMap[dStr].push(log);
       }
     });
-    return (dayMins - pauseMins) / 60;
-  };
 
-  const logsByDay = filteredLogs.reduce((acc, log) => {
-    const day = new Date(log.timestamp).toISOString().split('T')[0];
-    if (!acc[day]) acc[day] = [];
-    acc[day].push(log);
-    return acc;
-  }, {} as Record<string, typeof logs>);
-
-  const hours = filteredLogs.length > 0 ? Object.values(logsByDay).reduce((acc, dayLogs) => acc + calculateDayHours(dayLogs), 0) : 0;
-  
-  let extraHours = 0;
-  filteredNotes.forEach(note => {
-    if (note.type === 'holiday' || note.type === 'vacation' || note.type === 'paid_off') {
-      const hasLogs = filteredLogs.some(l => new Date(l.timestamp).toISOString().split('T')[0] === note.date);
-      if (!hasLogs) {
-        extraHours += settings.dailyWorkload;
+    const notesMap: Record<string, string> = {};
+    dayNotes.forEach(note => {
+      const noteDate = parseLocalDate(note.date);
+      if (noteDate.getTime() >= start.getTime() && noteDate.getTime() <= end.getTime()) {
+        notesMap[note.date] = note.type;
       }
-    }
-  });
+    });
 
-  const totalHours = hours + extraHours;
+    const allDates = Array.from(new Set([...Object.keys(logsMap), ...Object.keys(notesMap)])).sort();
+
+    return allDates.map(dateStr => {
+      const dayLogs = logsMap[dateStr] || [];
+      const sorted = [...dayLogs].sort((a, b) => a.timestamp - b.timestamp);
+      const noteType = notesMap[dateStr];
+      const workedHours = calculateLogsHours(dayLogs);
+
+      let paidHours = 0;
+      let hasTransport = false;
+      let observation = "ESCRITÓRIO";
+
+      if (noteType === 'holiday') {
+        // Feriado: todo feriado é remunerado com 4hs (ou workedHours se trabalhou mais) e SEM TRANSPORTE
+        paidHours = Math.max(settings.dailyWorkload, workedHours);
+        hasTransport = false;
+        observation = "FERIADO";
+      } else if (noteType === 'vacation') {
+        paidHours = settings.dailyWorkload;
+        hasTransport = false;
+        observation = "FÉRIAS";
+      } else if (noteType === 'paid_off') {
+        paidHours = settings.dailyWorkload;
+        hasTransport = false;
+        observation = "FOLGA REM.";
+      } else if (noteType === 'unpaid_off') {
+        paidHours = 0;
+        hasTransport = false;
+        observation = "FOLGA";
+      } else if (noteType === 'absence') {
+        paidHours = 0;
+        hasTransport = false;
+        observation = "FALTA";
+      } else if (noteType === 'home_office') {
+        paidHours = workedHours;
+        hasTransport = false;
+        observation = "HOME OFFICE";
+      } else {
+        // Escritório presencial
+        paidHours = workedHours;
+        hasTransport = dayLogs.length > 0;
+        observation = "ESCRITÓRIO";
+      }
+
+      const firstIn = sorted.find(l => l.type === 'in')?.timestamp ?? null;
+      const lastOut = [...sorted].reverse().find(l => l.type === 'out')?.timestamp ?? null;
+
+      return {
+        dateStr,
+        noteType,
+        firstIn,
+        lastOut,
+        paidHours,
+        hasTransport,
+        observation,
+      };
+    });
+  }, [logs, dayNotes, start, end, settings]);
+
+  const totalHours = dayRows.reduce((acc, d) => acc + d.paidHours, 0);
+  const transportDays = dayRows.filter(d => d.hasTransport).length;
   const earnings = totalHours * settings.hourlyRate;
   const transport = transportDays * settings.transportRate;
   const grandTotal = earnings + transport;
@@ -217,48 +235,47 @@ export default function Reports() {
                     </tr>
                   </thead>
                   <tbody>
-                    {daysWithLogs.map(date => {
-                      const dayLogs = logsByDay[date] || [];
-                      const sorted = [...dayLogs].sort((a, b) => a.timestamp - b.timestamp);
-                      const dayHours = calculateDayHours(dayLogs);
-                      const note = filteredNotes.find(n => n.date === date);
-                      
-                      return (
-                        <tr key={date} className="border-b border-slate-50 dark:border-slate-800/50 hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors">
-                          <td className="py-4 font-bold text-sm">
-                            {new Date(date + 'T00:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
-                          </td>
-                          <td className="py-4 text-sm tabular-nums">
-                            {sorted.find(l => l.type === 'in')?.timestamp ? new Date(sorted.find(l => l.type === 'in')!.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '-'}
-                          </td>
-                          <td className="py-4 text-sm tabular-nums">
-                            {sorted.filter(l => l.type === 'out').pop()?.timestamp ? new Date(sorted.filter(l => l.type === 'out').pop()!.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '-'}
-                          </td>
-                          <td className="py-4 font-black text-sm tabular-nums text-primary">{formatHoursToHHmm(dayHours)}</td>
-                          <td className="py-4 text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
-                            {note?.type === 'home_office' ? 'Home Office' : 
-                             note?.type === 'holiday' ? 'Feriado' : 
-                             note?.type === 'vacation' ? 'Férias' : 
-                             note?.type === 'paid_off' ? 'Folga Rem.' : 'ESCRITÓRIO'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    {/* Add rows for special days with no logs but are paid */}
-                    {filteredNotes.filter(n => (n.type === 'holiday' || n.type === 'vacation' || n.type === 'paid_off') && !daysWithLogs.includes(n.date)).map(note => (
-                      <tr key={note.date} className="border-b border-slate-50 dark:border-slate-800/50 italic bg-primary/5">
-                        <td className="py-4 font-bold text-sm">
-                          {new Date(note.date + 'T00:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
-                        </td>
-                        <td className="py-4 text-sm">-</td>
-                        <td className="py-4 text-sm">-</td>
-                        <td className="py-4 font-black text-sm tabular-nums text-primary">{formatHoursToHHmm(settings.dailyWorkload)}</td>
-                        <td className="py-4 text-[10px] font-bold uppercase tracking-wider text-primary">
-                          {note.type === 'holiday' ? 'Feriado' : 
-                           note.type === 'vacation' ? 'Férias' : 'Folga Rem.'}
+                    {dayRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-sm font-bold opacity-40">
+                          Nenhum registro encontrado para este período.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      dayRows.map(day => {
+                        const dateObj = parseLocalDate(day.dateStr);
+                        const isHoliday = day.noteType === 'holiday';
+
+                        return (
+                          <tr 
+                            key={day.dateStr} 
+                            className={`border-b border-slate-50 dark:border-slate-800/50 hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors ${
+                              isHoliday ? 'bg-indigo-50/40 dark:bg-indigo-950/20 font-semibold' : ''
+                            }`}
+                          >
+                            <td className="py-4 font-bold text-sm">
+                              {dateObj.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
+                            </td>
+                            <td className="py-4 text-sm tabular-nums">
+                              {day.firstIn ? new Date(day.firstIn).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '-'}
+                            </td>
+                            <td className="py-4 text-sm tabular-nums">
+                              {day.lastOut ? new Date(day.lastOut).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '-'}
+                            </td>
+                            <td className="py-4 font-black text-sm tabular-nums text-primary">
+                              {formatHoursToHHmm(day.paidHours)}
+                            </td>
+                            <td className="py-4 text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
+                              <span className={`inline-block px-2 py-0.5 rounded ${
+                                isHoliday ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300' : ''
+                              }`}>
+                                {day.observation}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
